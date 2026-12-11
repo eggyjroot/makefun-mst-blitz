@@ -11,7 +11,7 @@ def solve(data):
     ws = nums[4::3]
     seen = set(us)
     seen.update(vs)
-    if len(seen) < n:
+    if len(seen) < n or len(us) < n - 1:
         return -1
     idx = list(range(len(us)))
     idx.sort(key=ws.__getitem__)
