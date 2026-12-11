@@ -102,6 +102,9 @@ def solve(data):
         return total if taken == need else -1
     idx = list(range(m))
     idx.sort(key=ws.__getitem__)
+    if m > 2 * need:
+        total, taken = _kruskal(idx, us, vs, ws, parent, size, need, 0, 0)
+        return total if taken == need else -1
     eu = [us[i] for i in idx]
     ev = [vs[i] for i in idx]
     ew = [ws[i] for i in idx]
