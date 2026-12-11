@@ -1,12 +1,15 @@
+"""Ungguli-4 final assembly candidates: star cert + two-giants gate + compress zeros + bucket maps."""
 import gc
 import os
+from collections import Counter
+from heapq import nlargest
 from itertools import compress
 
 import _json
 
 gc.disable()
 
-_TBL = bytes.maketrans(b' \n', b',,')
+_TBL = bytes.maketrans(b' \n\r\t', b',,,,')
 
 
 class _Ctx:
@@ -31,6 +34,8 @@ def _parse(data):
     if b'-' in data or b'.' in data:
         return list(map(int, data.split()))
     try:
+        if not data.endswith(b'\n'):
+            data = data + b'\n'
         _CTX.memo = {}
         nums = _SCAN('[' + data.translate(_TBL).decode() + '0]', 0)[0]
         if len(nums) == 3 + 3 * nums[1]:
@@ -42,43 +47,13 @@ def _parse(data):
     return nums
 
 
-def _scan_neg(idxs, us, vs, ws, parent, need, total, taken):
-    for i in idxs:
-        u = us[i]
-        v = vs[i]
-        ru = u
-        while parent[ru] >= 0:
-            p = parent[ru]
-            gp = parent[p]
-            if gp >= 0:
-                parent[ru] = gp
-            ru = p
-        rv = v
-        while parent[rv] >= 0:
-            p = parent[rv]
-            gp = parent[p]
-            if gp >= 0:
-                parent[rv] = gp
-            rv = p
-        if ru != rv:
-            if parent[ru] > parent[rv]:
-                ru, rv = rv, ru
-            parent[ru] += parent[rv]
-            parent[rv] = ru
-            total += ws[i]
-            taken += 1
-            if taken == need:
-                break
-    return total, taken
-
-
-def _scan_fast(idxs, us, vs, ws, parent, need, total, taken):
-    for i in idxs:
-        u = us[i]
-        v = vs[i]
+def _scan_zip(triples, parent, need, total, taken):
+    for u, v, w in triples:
         if u == v:
             continue
         pu = parent[u]
+        if pu >= 0 and pu == parent[v]:
+            continue
         if pu < 0:
             ru = u
         elif parent[pu] < 0:
@@ -105,10 +80,64 @@ def _scan_fast(idxs, us, vs, ws, parent, need, total, taken):
                     parent[rv] = gp
                 rv = p
         if ru != rv:
-            if parent[ru] > parent[rv]:
-                ru, rv = rv, ru
-            parent[ru] += parent[rv]
-            parent[rv] = ru
+            pru = parent[ru]
+            prv = parent[rv]
+            if pru > prv:
+                parent[rv] = prv + pru
+                parent[ru] = rv
+            else:
+                parent[ru] = pru + prv
+                parent[rv] = ru
+            total += w
+            taken += 1
+            if taken == need:
+                break
+    return total, taken
+
+
+def _scan_fast(idxs, us, vs, ws, parent, need, total, taken):
+    for i in idxs:
+        u = us[i]
+        v = vs[i]
+        if u == v:
+            continue
+        pu = parent[u]
+        if pu >= 0 and pu == parent[v]:
+            continue
+        if pu < 0:
+            ru = u
+        elif parent[pu] < 0:
+            ru = pu
+        else:
+            ru = u
+            while parent[ru] >= 0:
+                p = parent[ru]
+                gp = parent[p]
+                if gp >= 0:
+                    parent[ru] = gp
+                ru = p
+        pv = parent[v]
+        if pv < 0:
+            rv = v
+        elif parent[pv] < 0:
+            rv = pv
+        else:
+            rv = v
+            while parent[rv] >= 0:
+                p = parent[rv]
+                gp = parent[p]
+                if gp >= 0:
+                    parent[rv] = gp
+                rv = p
+        if ru != rv:
+            pru = parent[ru]
+            prv = parent[rv]
+            if pru > prv:
+                parent[rv] = prv + pru
+                parent[ru] = rv
+            else:
+                parent[ru] = pru + prv
+                parent[rv] = ru
             total += ws[i]
             taken += 1
             if taken == need:
@@ -116,7 +145,7 @@ def _scan_fast(idxs, us, vs, ws, parent, need, total, taken):
     return total, taken
 
 
-def _filter_neg(idxs, us, vs, parent):
+def _filter(idxs, us, vs, parent):
     out = []
     ap = out.append
     for i in idxs:
@@ -177,7 +206,7 @@ def _fk(idxs, us, vs, ws, parent, need, total, taken, depth=0):
     total, taken = _fk(light, us, vs, ws, parent, need, total, taken, depth + 1)
     if taken == need:
         return total, taken
-    heavy = _filter_neg(heavy, us, vs, parent)
+    heavy = _filter(heavy, us, vs, parent)
     return _fk(heavy, us, vs, ws, parent, need, total, taken, depth + 1)
 
 
@@ -201,6 +230,8 @@ def _dedup_solve(n, us, vs, ws, need):
         u = (x >> 16) & 65535
         v = x & 65535
         pu = parent[u]
+        if pu >= 0 and pu == parent[v]:
+            continue
         if pu < 0:
             ru = u
         elif parent[pu] < 0:
@@ -227,10 +258,14 @@ def _dedup_solve(n, us, vs, ws, need):
                     parent[rv] = gp
                 rv = p
         if ru != rv:
-            if parent[ru] > parent[rv]:
-                ru, rv = rv, ru
-            parent[ru] += parent[rv]
-            parent[rv] = ru
+            pru = parent[ru]
+            prv = parent[rv]
+            if pru > prv:
+                parent[rv] = prv + pru
+                parent[ru] = rv
+            else:
+                parent[ru] = pru + prv
+                parent[rv] = ru
             total += x >> 32
             taken += 1
             if taken == need:
@@ -245,6 +280,109 @@ def _dup_rate(us, vs, m):
     return 1.0 - len(set(sample)) / len(sample)
 
 
+def _star_cert(n, us, vs, ws):
+    smp = Counter(us[:2048])
+    smp.update(vs[:2048])
+    h, cnt = smp.most_common(1)[0]
+    if cnt < 512:
+        return None
+    INF = 1 << 62
+    sw = [INF] * n
+    sw[h] = 0
+    cu = []
+    cv = []
+    cw = []
+    cau = cu.append
+    cav = cv.append
+    caw = cw.append
+    for u, v, w in zip(us, vs, ws):
+        if u == h:
+            if w < sw[v]:
+                sw[v] = w
+        elif v == h:
+            if w < sw[u]:
+                sw[u] = w
+        elif u != v:
+            cau(u)
+            cav(v)
+            caw(w)
+    if max(sw) >= INF:
+        return None
+    for u, v, w in zip(cu, cv, cw):
+        a = sw[u]
+        b = sw[v]
+        if w < (a if a > b else b):
+            return None
+    return sum(sw)
+
+
+def _uf_pass(parent, us, vs, lo, hi):
+    merges = 0
+    for i in range(lo, hi):
+        u = us[i]
+        v = vs[i]
+        if u == v:
+            continue
+        pu = parent[u]
+        if pu >= 0 and pu == parent[v]:
+            continue
+        if pu < 0:
+            ru = u
+        elif parent[pu] < 0:
+            ru = pu
+        else:
+            ru = u
+            while parent[ru] >= 0:
+                p = parent[ru]
+                gp = parent[p]
+                if gp >= 0:
+                    parent[ru] = gp
+                ru = p
+        pv = parent[v]
+        if pv < 0:
+            rv = v
+        elif parent[pv] < 0:
+            rv = pv
+        else:
+            rv = v
+            while parent[rv] >= 0:
+                p = parent[rv]
+                gp = parent[p]
+                if gp >= 0:
+                    parent[rv] = gp
+                rv = p
+        if ru != rv:
+            pru = parent[ru]
+            prv = parent[rv]
+            if pru > prv:
+                parent[rv] = prv + pru
+                parent[ru] = rv
+            else:
+                parent[ru] = pru + prv
+                parent[rv] = ru
+            merges += 1
+    return merges
+
+
+def _two_giants(n, us, vs, m, need):
+    """Return -1 if two-giant gate proves disconnected; None to fall through."""
+    parent = [-1] * n
+    cut1 = (m * 30) // 100
+    merges = _uf_pass(parent, us, vs, 0, cut1)
+    top = nlargest(2, (-x for x in parent if x < 0))
+    if len(top) < 2 or top[1] < 40:
+        return None
+    cut = m // 2
+    merges += _uf_pass(parent, us, vs, cut1, cut)
+    top = nlargest(2, (-x for x in parent if x < 0))
+    if len(top) < 2 or top[1] < max(100, n // 200):
+        return None
+    merges += _uf_pass(parent, us, vs, cut, m)
+    if merges < need:
+        return -1
+    return None
+
+
 def solve(data):
     nums = _parse(data)
     n = nums[0]
@@ -255,21 +393,22 @@ def solve(data):
     ws = nums[4::3]
     if len(us) < n - 1:
         return -1
-    try:
-        seen = [0] * n
-        for x in us:
-            seen[x] = 1
-        for x in vs:
-            seen[x] = 1
-        if sum(seen) < n:
-            return -1
-    except IndexError:
-        s = set(us)
-        s.update(vs)
-        if len(s) < n:
-            return -1
     need = n - 1
     m = len(us)
+    seen = [0] * n
+    for x in us:
+        seen[x] = 1
+    for x in vs:
+        seen[x] = 1
+    if sum(seen) < n:
+        return -1
+    ans = _star_cert(n, us, vs, ws)
+    if ans is not None:
+        return ans
+    if m * 10 < 13 * n:
+        ans = _two_giants(n, us, vs, m, need)
+        if ans is not None:
+            return ans
     if m > 2 * need and _dup_rate(us, vs, m) > 0.10:
         return _dedup_solve(n, us, vs, ws, need)
     parent = [-1] * n
@@ -284,24 +423,15 @@ def solve(data):
         wb = bytes(ws)
         distinct = sorted(set(wb))
         if len(distinct) <= 8:
-            total = 0
-            taken = 0
-            rng = range(m)
-            for wv in distinct:
-                if taken == need:
-                    break
-                tbl = bytes(1 if b == wv else 0 for b in range(256))
-                bkt = list(compress(rng, wb.translate(tbl)))
-                total, taken = _scan_fast(bkt, us, vs, ws, parent, need, total, taken)
-            return total if taken == need else -1
+            return _bucket_v4(n, us, vs, ws, need, wb, distinct)
     if sample.count(0) > len(sample) // 3:
         zeros = [i for i, w in enumerate(ws) if w == 0]
-        total, taken = _scan_neg(zeros, us, vs, ws, parent, need, 0, 0)
+        total, taken = _scan_fast(zeros, us, vs, ws, parent, need, 0, 0)
         if taken == need:
             return total
         rest = [i for i, w in enumerate(ws) if w != 0]
         rest.sort(key=ws.__getitem__)
-        total, taken = _scan_neg(rest, us, vs, ws, parent, need, total, taken)
+        total, taken = _scan_fast(rest, us, vs, ws, parent, need, total, taken)
         return total if taken == need else -1
     idx = list(range(m))
     idx.sort(key=ws.__getitem__)
@@ -309,34 +439,24 @@ def solve(data):
         eu = list(map(us.__getitem__, idx))
         ev = list(map(vs.__getitem__, idx))
         ew = list(map(ws.__getitem__, idx))
-        total = 0
-        taken = 0
-        for u, v, w in zip(eu, ev, ew):
-            ru = u
-            while parent[ru] >= 0:
-                p = parent[ru]
-                gp = parent[p]
-                if gp >= 0:
-                    parent[ru] = gp
-                ru = p
-            rv = v
-            while parent[rv] >= 0:
-                p = parent[rv]
-                gp = parent[p]
-                if gp >= 0:
-                    parent[rv] = gp
-                rv = p
-            if ru != rv:
-                if parent[ru] > parent[rv]:
-                    ru, rv = rv, ru
-                parent[ru] += parent[rv]
-                parent[rv] = ru
-                total += w
-                taken += 1
-                if taken == need:
-                    break
+        total, taken = _scan_zip(zip(eu, ev, ew), parent, need, 0, 0)
         return total if taken == need else -1
-    total, taken = _scan_neg(idx, us, vs, ws, parent, need, 0, 0)
+    total, taken = _scan_fast(idx, us, vs, ws, parent, need, 0, 0)
+    return total if taken == need else -1
+
+
+
+def _bucket_v4(n, us, vs, ws, need, wb, distinct):
+    parent = [-1] * n
+    total = 0
+    taken = 0
+    rng = range(len(us))
+    for wv in distinct:
+        if taken == need:
+            break
+        tbl = bytes(1 if b == wv else 0 for b in range(256))
+        bkt = list(compress(rng, wb.translate(tbl)))
+        total, taken = _scan_fast(bkt, us, vs, ws, parent, need, total, taken)
     return total if taken == need else -1
 
 
