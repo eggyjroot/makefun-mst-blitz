@@ -1,6 +1,62 @@
 import os
 
 
+def _find(parent, x):
+    while parent[x] != x:
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    return x
+
+
+def _fk(idxs, us, vs, ws, parent, size, need, total, taken, depth=0):
+    """Filter-Kruskal (Osipov-Sanders-Singler): recurse on the light half,
+    drop heavy edges already inside one component, recurse on the rest."""
+    if taken == need or not idxs:
+        return total, taken
+    if len(idxs) < 2000 or depth > 6:
+        idxs.sort(key=ws.__getitem__)
+        for i in idxs:
+            u = us[i]
+            v = vs[i]
+            ru = _find(parent, u)
+            rv = _find(parent, v)
+            if ru != rv:
+                if size[ru] < size[rv]:
+                    ru, rv = rv, ru
+                parent[rv] = ru
+                size[ru] += size[rv]
+                total += ws[i]
+                taken += 1
+                if taken == need:
+                    break
+        return total, taken
+    pivot = ws[idxs[len(idxs) // 2]]
+    light = [i for i in idxs if ws[i] <= pivot]
+    heavy = [i for i in idxs if ws[i] > pivot]
+    if not light or not heavy:
+        idxs.sort(key=ws.__getitem__)
+        for i in idxs:
+            u = us[i]
+            v = vs[i]
+            ru = _find(parent, u)
+            rv = _find(parent, v)
+            if ru != rv:
+                if size[ru] < size[rv]:
+                    ru, rv = rv, ru
+                parent[rv] = ru
+                size[ru] += size[rv]
+                total += ws[i]
+                taken += 1
+                if taken == need:
+                    break
+        return total, taken
+    total, taken = _fk(light, us, vs, ws, parent, size, need, total, taken, depth + 1)
+    if taken == need:
+        return total, taken
+    heavy = [i for i in heavy if _find(parent, us[i]) != _find(parent, vs[i])]
+    return _fk(heavy, us, vs, ws, parent, size, need, total, taken, depth + 1)
+
+
 def solve(data):
     nums = list(map(int, data.split()))
     n = nums[0]
@@ -13,13 +69,20 @@ def solve(data):
     seen.update(vs)
     if len(seen) < n or len(us) < n - 1:
         return -1
-    idx = list(range(len(us)))
-    idx.sort(key=ws.__getitem__)
     parent = list(range(n))
     size = [1] * n
     total = 0
     taken = 0
     need = n - 1
+    m = len(us)
+    if m > 20 * n:
+        idx = [i for i in range(m) if us[i] != vs[i]]
+        if len(idx) < need:
+            return -1
+        total, taken = _fk(idx, us, vs, ws, parent, size, need, total, taken)
+        return total if taken == need else -1
+    idx = list(range(m))
+    idx.sort(key=ws.__getitem__)
     for i in idx:
         u = us[i]
         v = vs[i]
