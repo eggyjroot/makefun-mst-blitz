@@ -44,15 +44,17 @@ def solve(data):
 
 
 def main():
+    in_dir = os.environ.get('MAKEFUN_INPUT_DIR', '/input')
+    out_dir = os.environ.get('MAKEFUN_OUTPUT_DIR', '/output')
     name = None
-    for f in os.listdir('/input'):
+    for f in os.listdir(in_dir):
         if f.endswith('.in'):
             name = f
             break
-    with open('/input/' + name, 'rb') as fh:
+    with open(os.path.join(in_dir, name), 'rb') as fh:
         data = fh.read()
     ans = solve(data)
-    with open('/output/' + name[:-3] + '.out', 'w') as fh:
+    with open(os.path.join(out_dir, name[:-3] + '.out'), 'w') as fh:
         fh.write(str(ans))
 
 
